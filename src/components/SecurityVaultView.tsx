@@ -29,7 +29,7 @@ import {
   normalizePhoneE164,
   splitE164Phone,
 } from '../lib/phone';
-import { generateCuteAvatarDataUrl, resizeImageToDataUrl } from '../lib/avatar';
+import { generateCuteAvatarDataUrl } from '../lib/avatar';
 import {
   getBiometricMethodLabel,
   isBiometricAvailable,
@@ -43,6 +43,7 @@ import {
 } from '../lib/notifications';
 import { PWAInstallButton } from './PWAInstallButton';
 import { CustomSelect } from './CustomSelect';
+import { PhotoEditorModal } from './PhotoEditorModal';
 import { UPI_ID_PATTERN, UpiQrCard } from './UpiQrCard';
 import type { PhoneAvailabilityResult } from './AccountSetupWizard';
 
@@ -101,6 +102,7 @@ export const SecurityVaultView: React.FC<SecurityVaultViewProps> = ({
   const [savingProfile, setSavingProfile] = useState(false);
   const [savingUpi, setSavingUpi] = useState(false);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [pendingPhotoFile, setPendingPhotoFile] = useState<File | null>(null);
   const [upiInput, setUpiInput] = useState(profile.upiId || '');
   const [pinInput, setPinInput] = useState('');
   const [togglingExpenseBio, setTogglingExpenseBio] = useState(false);
@@ -304,7 +306,7 @@ export const SecurityVaultView: React.FC<SecurityVaultViewProps> = ({
     }
   };
 
-  const handlePhotoFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handlePhotoFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
@@ -312,11 +314,15 @@ export const SecurityVaultView: React.FC<SecurityVaultViewProps> = ({
       fail(new Error('Please select a valid image file.'));
       return;
     }
+    setPendingPhotoFile(file);
+  };
+
+  const handleSaveEditedPhoto = async (croppedDataUrl: string) => {
     setUploadingPhoto(true);
     try {
-      const compressedDataUrl = await resizeImageToDataUrl(file);
-      await onUpdateProfile({ photoUrl: compressedDataUrl });
+      await onUpdateProfile({ photoUrl: croppedDataUrl });
       setPreviewFailed(false);
+      setPendingPhotoFile(null);
       notify('Profile photo updated.');
     } catch (err) {
       fail(err);
@@ -949,16 +955,11 @@ export const SecurityVaultView: React.FC<SecurityVaultViewProps> = ({
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 min-w-0">
           <div className="flex items-center justify-between gap-2.5 p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 min-w-0">
-            <div className="flex items-start gap-2 min-w-0">
-              <Bell className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0 mt-0.5" />
-              <div className="min-w-0">
-                <p className="text-xs font-semibold text-slate-900 dark:text-white truncate">
-                  Push Notifications
-                </p>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                  Expenses, chats, friends &amp; budget
-                </p>
-              </div>
+            <div className="flex items-center gap-2 min-w-0">
+              <Bell className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
+              <p className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+                Push Notifications
+              </p>
             </div>
             <button
               type="button"
@@ -1015,6 +1016,12 @@ export const SecurityVaultView: React.FC<SecurityVaultViewProps> = ({
           </div>
         )}
       </section>
+
+      <PhotoEditorModal
+        file={pendingPhotoFile}
+        onCancel={() => setPendingPhotoFile(null)}
+        onSave={handleSaveEditedPhoto}
+      />
     </div>
   );
 };

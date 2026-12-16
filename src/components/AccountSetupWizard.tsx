@@ -40,7 +40,7 @@ import {
   normalizePhoneE164,
   splitE164Phone,
 } from '../lib/phone';
-import { generateCuteAvatarDataUrl, resizeImageToDataUrl } from '../lib/avatar';
+import { generateCuteAvatarDataUrl } from '../lib/avatar';
 import {
   EXPENSE_BIOMETRIC_DEFAULT_ENABLED,
   getBiometricMethodLabel,
@@ -56,6 +56,7 @@ import {
 } from '../lib/notifications';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import { CustomSelect } from './CustomSelect';
+import { PhotoEditorModal } from './PhotoEditorModal';
 import { UPI_ID_PATTERN, UpiQrCard } from './UpiQrCard';
 import { BrandLogo } from './BrandLogo';
 
@@ -159,7 +160,6 @@ export const AccountSetupWizard: React.FC<AccountSetupWizardProps> = ({
   const [requestingPush, setRequestingPush] = useState(false);
   const [pushFeedback, setPushFeedback] = useState<string | null>(null);
 
-  const [uploading, setUploading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -214,7 +214,9 @@ export const AccountSetupWizard: React.FC<AccountSetupWizardProps> = ({
     setDefaultCurrency(getCurrencyForCountry(nextCountry));
   };
 
-  const handleUploadPhoto = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const [pendingPhotoFile, setPendingPhotoFile] = useState<File | null>(null);
+
+  const handleUploadPhoto = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
@@ -223,15 +225,13 @@ export const AccountSetupWizard: React.FC<AccountSetupWizardProps> = ({
       return;
     }
     setError(null);
-    setUploading(true);
-    try {
-      const dataUrl = await resizeImageToDataUrl(file);
-      setPhotoUrl(dataUrl);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to process photo.');
-    } finally {
-      setUploading(false);
-    }
+    setPendingPhotoFile(file);
+  };
+
+  const handleSaveEditedPhoto = (croppedDataUrl: string) => {
+    setPhotoUrl(croppedDataUrl);
+    setPendingPhotoFile(null);
+    setError(null);
   };
 
   const handleShuffleAvatar = () => {
@@ -499,7 +499,7 @@ export const AccountSetupWizard: React.FC<AccountSetupWizardProps> = ({
       aria-labelledby="setup-wizard-title"
     >
       {/* Full-Width Top Progress Header */}
-      <header className="w-full border-b border-slate-200 dark:border-slate-800 bg-white/80 dark:bg-slate-950/70 backdrop-blur-md shrink-0">
+      <header className="w-full pt-safe border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 shrink-0">
         <div className="max-w-xl mx-auto px-5 sm:px-8 pt-5 pb-4 space-y-4">
           <div className="flex items-center justify-between gap-3">
             <BrandLogo className="h-6 sm:h-7" />
@@ -794,12 +794,11 @@ export const AccountSetupWizard: React.FC<AccountSetupWizardProps> = ({
                   <div className="flex flex-wrap items-center justify-center gap-3">
                     <button
                       type="button"
-                      disabled={uploading}
                       onClick={() => fileInputRef.current?.click()}
-                      className="min-h-[44px] px-5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-60 text-slate-800 dark:text-slate-100 text-xs font-semibold flex items-center gap-2 transition-colors cursor-pointer"
+                      className="min-h-[44px] px-5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs font-semibold flex items-center gap-2 transition-colors cursor-pointer"
                     >
                       <Camera className="w-4 h-4 text-slate-500 dark:text-slate-400" />
-                      <span>{uploading ? 'Processing...' : 'Upload Photo'}</span>
+                      <span>Upload Photo</span>
                     </button>
 
                     <button
@@ -812,6 +811,11 @@ export const AccountSetupWizard: React.FC<AccountSetupWizardProps> = ({
                     </button>
                   </div>
                 </div>
+                <PhotoEditorModal
+                  file={pendingPhotoFile}
+                  onCancel={() => setPendingPhotoFile(null)}
+                  onSave={handleSaveEditedPhoto}
+                />
               </motion.div>
             )}
 
@@ -1284,7 +1288,7 @@ export const AccountSetupWizard: React.FC<AccountSetupWizardProps> = ({
       </div>
 
       {/* Pinned Full-Width Footer Controls */}
-      <footer className="w-full border-t border-slate-200 dark:border-slate-800 bg-white/80 dark:bg-slate-950/70 backdrop-blur-md pb-safe shrink-0">
+      <footer className="w-full border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 pb-safe shrink-0">
         <div className="max-w-xl mx-auto px-5 sm:px-8 py-4 flex items-center justify-between gap-3">
           {step > 0 ? (
             <button

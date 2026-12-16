@@ -15,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  buildFriendCardDocId,
   buildFriendQrUrl,
   buildFriendShareMessage,
   extractFriendUidFromScan,
@@ -24,9 +25,10 @@ interface AddFriendModalProps {
   open: boolean;
   onClose: () => void;
   currentUserUid: string;
+  currentUserFriendCardId?: string;
   currentUserName: string;
   currentUserPhotoUrl?: string;
-  onAddFriendByUid: (friendUid: string) => Promise<void>;
+  onAddFriendByUid: (friendCardIdOrUid: string) => Promise<void>;
 }
 
 function getInitials(name: string): string {
@@ -40,6 +42,7 @@ export const AddFriendModal: React.FC<AddFriendModalProps> = ({
   open,
   onClose,
   currentUserUid,
+  currentUserFriendCardId,
   currentUserName,
   currentUserPhotoUrl,
   onAddFriendByUid,
@@ -64,8 +67,10 @@ export const AddFriendModal: React.FC<AddFriendModalProps> = ({
   const handlingScanRef = useRef<boolean>(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const friendUrl = buildFriendQrUrl(currentUserUid);
-  const shareMessage = buildFriendShareMessage(currentUserName, currentUserUid);
+  const qrTargetId =
+    currentUserFriendCardId || buildFriendCardDocId(currentUserName, currentUserUid);
+  const friendUrl = buildFriendQrUrl(qrTargetId);
+  const shareMessage = buildFriendShareMessage(currentUserName, qrTargetId);
 
   const stopCamera = useCallback(() => {
     if (rafRef.current !== null) {
@@ -142,7 +147,7 @@ export const AddFriendModal: React.FC<AddFriendModalProps> = ({
         setScanError('This QR code is not a valid PaySplitr friend code.');
         return;
       }
-      if (friendUid === currentUserUid) {
+      if (friendUid === currentUserUid || friendUid === qrTargetId) {
         setScanError("That's your own QR code. Scan your friend's QR code to connect.");
         return;
       }
@@ -162,7 +167,7 @@ export const AddFriendModal: React.FC<AddFriendModalProps> = ({
         setConnecting(false);
       }
     },
-    [currentUserUid, onAddFriendByUid, onClose, stopCamera]
+    [currentUserUid, qrTargetId, onAddFriendByUid, onClose, stopCamera]
   );
 
   // Live camera QR scanner lifecycle

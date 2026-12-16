@@ -64,36 +64,38 @@ export const AlertsDrawer: React.FC<AlertsDrawerProps> = ({
       aria-labelledby="alerts-drawer-title"
     >
       <div className="w-full max-w-md h-full bg-white dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800 flex flex-col shadow-2xl text-slate-900 dark:text-slate-100">
-        <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <Bell className="w-5 h-5 text-emerald-700 dark:text-emerald-400 shrink-0" />
-            <h2
-              id="alerts-drawer-title"
-              className="font-display text-base font-semibold text-slate-900 dark:text-white truncate"
-            >
-              Notifications &amp; Alerts
-            </h2>
-          </div>
-          <div className="flex items-center gap-1 shrink-0">
-            {hasUnread && onMarkAllRead && (
+        <div className="pt-safe bg-white dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 shrink-0">
+          <div className="min-h-14 px-5 py-3 flex items-center justify-between">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Bell className="w-5 h-5 text-emerald-700 dark:text-emerald-400 shrink-0" />
+              <h2
+                id="alerts-drawer-title"
+                className="font-display text-base font-semibold text-slate-900 dark:text-white truncate"
+              >
+                Notifications &amp; Alerts
+              </h2>
+            </div>
+            <div className="flex items-center gap-1 shrink-0">
+              {hasUnread && onMarkAllRead && (
+                <button
+                  type="button"
+                  onClick={onMarkAllRead}
+                  className="min-h-[36px] px-2.5 rounded-lg text-xs font-medium text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 flex items-center gap-1 cursor-pointer"
+                  title="Mark all as read"
+                >
+                  <CheckCheck className="w-3.5 h-3.5" />
+                  <span>Read all</span>
+                </button>
+              )}
               <button
                 type="button"
-                onClick={onMarkAllRead}
-                className="min-h-[36px] px-2.5 rounded-lg text-xs font-medium text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 flex items-center gap-1 cursor-pointer"
-                title="Mark all as read"
+                onClick={onClose}
+                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                aria-label="Close alerts drawer"
               >
-                <CheckCheck className="w-3.5 h-3.5" />
-                <span>Read all</span>
+                <X className="w-5 h-5" />
               </button>
-            )}
-            <button
-              type="button"
-              onClick={onClose}
-              className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-              aria-label="Close alerts drawer"
-            >
-              <X className="w-5 h-5" />
-            </button>
+            </div>
           </div>
         </div>
 

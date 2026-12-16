@@ -27,6 +27,14 @@ export function useTheme(initialPreference?: ThemePreference) {
       } else {
         document.documentElement.classList.remove('dark');
       }
+      document.documentElement.style.colorScheme = shouldBeDark ? 'dark' : 'light';
+      let themeMeta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+      if (!themeMeta) {
+        themeMeta = document.createElement('meta');
+        themeMeta.name = 'theme-color';
+        document.head.appendChild(themeMeta);
+      }
+      themeMeta.setAttribute('content', shouldBeDark ? '#020617' : '#ffffff');
     };
 
     applyTheme();

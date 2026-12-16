@@ -104,10 +104,17 @@
   .no-print {
     display: none !important;
   }
-  body {
+  html, body, #root, .seamless-scroll {
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
     background: #ffffff !important;
     color: #0f172a !important;
   }
+}
+
+.pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
 }
 
 .pb-safe {

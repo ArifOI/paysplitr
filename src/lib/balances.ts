@@ -294,30 +294,43 @@ export function exportExpensesCsv(
     'Notes',
   ];
 
-  const escapeCsv = (val: string) => `"${val.replace(/"/g, '""')}"`;
+  const escapeCsv = (val: string) => `"${String(val ?? '').replace(/"/g, '""')}"`;
 
   const rows = expenses.map((exp) => [
-    exp.expenseDate,
+    escapeCsv(exp.expenseDate),
     escapeCsv(exp.title),
-    CATEGORY_LABELS[exp.category],
+    escapeCsv(CATEGORY_LABELS[exp.category] || exp.category),
     escapeCsv(memberMap.get(exp.paidByMemberId) || 'Member'),
     exp.amount.toFixed(2),
-    exp.currency,
+    escapeCsv(exp.currency),
     exp.baseAmount.toFixed(2),
-    exp.splitType,
-    exp.isDecrypted ? 'AES-GCM Verified' : 'Locked',
+    escapeCsv(exp.splitType),
+    escapeCsv(exp.isDecrypted ? 'AES-GCM Verified' : 'Locked'),
     escapeCsv(exp.notes || ''),
   ]);
 
-  const csv = [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
-  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const csv = [headers.map(escapeCsv).join(','), ...rows.map((r) => r.join(','))].join('\r\n');
+  const blob = new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
+  const cleanName = String(groupName || '')
+    .replace(/[<>:"/\\|?*\x00-\x1F]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const now = new Date();
+  const dateStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
+    now.getDate()
+  ).padStart(2, '0')}`;
   const link = document.createElement('a');
   link.href = url;
-  link.download = `${groupName.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-expenses.csv`;
+  link.download = `PaySplitr- ${cleanName || 'Ledger'} ${dateStr}.csv`;
+  link.style.display = 'none';
   document.body.appendChild(link);
   link.click();
-  document.body.removeChild(link);
-  URL.revokeObjectURL(url);
+  window.setTimeout(() => {
+    if (link.parentNode) link.parentNode.removeChild(link);
+  }, 250);
+  window.setTimeout(() => {
+    URL.revokeObjectURL(url);
+  }, 60_000);
   void formatMoney;
 }

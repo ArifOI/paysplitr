@@ -349,17 +349,10 @@ export const MembersView: React.FC<MembersViewProps> = ({
     <div className="space-y-6">
       {/* Group Invite Code & Shareable Link */}
       <section className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="space-y-1 min-w-0">
-          <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-white flex items-center gap-2">
-            <Users className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
-            <span>{group.kind === 'direct' ? 'Friend Invite' : 'Group Invite'}</span>
-          </h2>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            {group.kind === 'direct'
-              ? `Share the code or invite link with ${groupDisplayName} to sync expenses and chat.`
-              : `${members.length} ${members.length === 1 ? 'member' : 'members'} · Share the invite code or link so friends can join directly.`}
-          </p>
-        </div>
+        <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-white flex items-center gap-2 min-w-0">
+          <Users className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
+          <span>{group.kind === 'direct' ? 'Friend Invite' : 'Group Invite'}</span>
+        </h2>
         <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 shrink-0">
           <button
             type="button"
@@ -383,15 +376,10 @@ export const MembersView: React.FC<MembersViewProps> = ({
       {/* Add Placeholder Member (non-direct groups) */}
       {group.kind !== 'direct' && (
         <section className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-3">
-          <div className="space-y-0.5">
-            <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-white flex items-center gap-2">
-              <UserPlus className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
-              <span>Add Placeholder Member</span>
-            </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Add a temporary member to split expenses now. Once they join with an account, the group owner can migrate all their expenses in one tap.
-            </p>
-          </div>
+          <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-white flex items-center gap-2">
+            <UserPlus className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
+            <span>Add Placeholder Member</span>
+          </h2>
           <form onSubmit={handleAddPlaceholderSubmit} className="flex flex-col sm:flex-row gap-2">
             <input
               type="text"
@@ -431,15 +419,10 @@ export const MembersView: React.FC<MembersViewProps> = ({
       {/* Interactive Members List */}
       <section className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 overflow-hidden">
         <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
-          <div>
-            <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-white flex items-center gap-2">
-              <Users className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
-              <span>Members ({sortedMembers.length})</span>
-            </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Tap any member to view their contact card, UPI ID, and payment QR code.
-            </p>
-          </div>
+          <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-white flex items-center gap-2">
+            <Users className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
+            <span>Members ({sortedMembers.length})</span>
+          </h2>
           {isGroupOwner && (
             <span className="hidden sm:inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
               <Crown className="w-3.5 h-3.5" />

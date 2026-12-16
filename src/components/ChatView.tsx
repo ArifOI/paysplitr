@@ -92,7 +92,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
   };
 
   return (
-    <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex flex-col h-[calc(100dvh-15rem-env(safe-area-inset-bottom,0px))] sm:h-[calc(100dvh-15rem)] lg:h-[calc(100vh-14.5rem)] min-h-[220px] lg:min-h-[420px] max-h-[720px] overflow-hidden">
+    <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex flex-col h-[calc(100dvh-15rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] sm:h-[calc(100dvh-15rem-env(safe-area-inset-top,0px))] lg:h-[calc(100vh-14.5rem)] min-h-[220px] lg:min-h-[420px] max-h-[720px] overflow-hidden">
       {/* Chat Header */}
       <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 shrink-0">
         <div className="min-w-0">
@@ -102,9 +102,6 @@ export const ChatView: React.FC<ChatViewProps> = ({
               {group.kind === 'direct' ? `Direct Chat with ${displayName}` : `${displayName} Chat`}
             </span>
           </h2>
-          <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-            {members.length} {members.length === 1 ? 'participant' : 'participants'} · Permanent conversation history (messages are never deleted)
-          </p>
         </div>
         <div className="hidden sm:flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400 shrink-0">
           <Lock className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />

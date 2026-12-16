@@ -220,8 +220,8 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
-    function isValidFriendCard(data, userId) {
-      return data.uid is string && data.uid == userId && isValidId(data.uid) &&
+    function isValidFriendCard(data) {
+      return data.uid is string && isValidId(data.uid) &&
         data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
         (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 65536)) &&
         (!('upiId' in data) || (data.upiId is string && data.upiId.size() <= 100)) &&
@@ -280,26 +280,28 @@ service cloud.firestore {
       }
     }
 
-    match /friendCards/{userId} {
-      allow get: if isSignedIn() && isValidId(userId);
-      allow list: if false;
+    match /friendCards/{cardId} {
+      allow get: if isSignedIn() && isValidId(cardId);
+      allow list: if isSignedIn() && resource.data.uid == request.auth.uid;
       allow create: if isVerifiedUser() &&
-        isOwner(userId) &&
-        isValidId(userId) &&
+        isValidId(cardId) &&
         incoming().keys().hasAll(['uid', 'displayName', 'defaultCurrency', 'createdAt', 'updatedAt']) &&
         incoming().keys().hasOnly(['uid', 'displayName', 'photoUrl', 'upiId', 'defaultCurrency', 'createdAt', 'updatedAt']) &&
-        isValidFriendCard(incoming(), userId) &&
+        isValidFriendCard(incoming()) &&
+        incoming().uid == request.auth.uid &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
       allow update: if isVerifiedUser() &&
-        isOwner(userId) &&
-        isValidId(userId) &&
-        isValidFriendCard(incoming(), userId) &&
+        isValidId(cardId) &&
+        isValidFriendCard(incoming()) &&
+        existing().uid == request.auth.uid &&
         incoming().uid == existing().uid &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoUrl', 'upiId', 'defaultCurrency', 'updatedAt']);
-      allow delete: if isVerifiedUser() && isOwner(userId) && isValidId(userId);
+      allow delete: if isVerifiedUser() &&
+        isValidId(cardId) &&
+        existing().uid == request.auth.uid;
     }
 
     match /phoneRegistry/{phoneHash} {
@@ -367,7 +369,7 @@ service cloud.firestore {
             incoming().memberUids[1] is string &&
             isValidId(incoming().memberUids[1]) &&
             incoming().memberUids[1] != request.auth.uid &&
-            exists(/databases/$(database)/documents/friendCards/$(incoming().memberUids[1]))
+            exists(/databases/$(database)/documents/users/$(incoming().memberUids[1]))
           )
         );
       allow update: if isVerifiedUser() &&

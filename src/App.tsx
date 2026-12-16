@@ -38,6 +38,7 @@ import {
   Bell,
   BellRing,
   Calendar,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
@@ -143,6 +144,7 @@ import {
 } from './lib/phone';
 import type { OnboardingResult, PhoneAvailabilityResult } from './components/AccountSetupWizard';
 import { BrandLogo, FrontierForgeLogo } from './components/BrandLogo';
+import { GroupSpendHeroCard } from './components/GroupSpendHeroCard';
 
 const AddExpenseSheet = lazy(() =>
   import('./components/AddExpenseSheet').then((m) => ({ default: m.AddExpenseSheet }))
@@ -182,6 +184,7 @@ const ShareInviteModal = lazy(() =>
 );
 import {
   ParsedPendingInvite,
+  buildFriendCardDocId,
   clearPendingFriendUid,
   clearPendingInvite,
   encodeTripDateRange,
@@ -312,7 +315,8 @@ export default function App() {
   const isOnline = useOnlineStatus();
   const liveFx = useLiveExchangeRates();
 
-  const [activeTab, setActiveTab] = useState<WorkspaceTab>('overview');
+  const [activeTab, setActiveTab] = useState<WorkspaceTab>('profile');
+  const lastAuthedUidRef = useRef<string | null>(null);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [groups, setGroups] = useState<ExpenseGroup[]>([]);
   const [activeGroupId, setActiveGroupId] = useState<string | null>(null);
@@ -334,7 +338,17 @@ export default function App() {
   const [editingExpense, setEditingExpense] = useState<DecryptedExpense | null>(null);
   const [settlingDebt, setSettlingDebt] = useState<SimplifiedDebt | null>(null);
   const [nudgingDebtKey, setNudgingDebtKey] = useState<string | null>(null);
-  const [nudgedDebtKeys, setNudgedDebtKeys] = useState<Record<string, boolean>>({});
+  const [nudgeCooldowns, setNudgeCooldowns] = useState<Record<string, number>>(() => {
+    try {
+      const raw = window.localStorage.getItem('paysplitr_nudge_cooldowns_v1');
+      if (!raw) return {};
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' ? (parsed as Record<string, number>) : {};
+    } catch {
+      return {};
+    }
+  });
+  const [nudgeClockMs, setNudgeClockMs] = useState<number>(() => Date.now());
   const [showGroupModal, setShowGroupModal] = useState(false);
   const [showInviteIndividualModal, setShowInviteIndividualModal] = useState(false);
   const [showAlertsDrawer, setShowAlertsDrawer] = useState(false);
@@ -378,7 +392,10 @@ export default function App() {
   const [replayTutorialOpen, setReplayTutorialOpen] = useState(false);
   const [repeatWelcomeChained, setRepeatWelcomeChained] = useState(false);
   const [showFullScreenQr, setShowFullScreenQr] = useState(false);
+  const [expensePendingDelete, setExpensePendingDelete] = useState<DecryptedExpense | null>(null);
+  const [deletingExpense, setDeletingExpense] = useState(false);
   const [pendingExpenseBio, setPendingExpenseBio] = useState<{
+    mode: 'create' | 'delete';
     title: string;
     amount: number;
     currency: CurrencyCode;
@@ -517,7 +534,7 @@ export default function App() {
     }
   }, []);
 
-  // Keep the signed-in verified user's public PII-free FriendCard in sync for QR discovery
+  // Keep the signed-in verified user's public PII-free FriendCard in sync using a displayName-based document ID
   useEffect(() => {
     if (!firebaseUser || !firebaseUser.emailVerified || !profile) return;
     const displayName = (profile.displayName || firebaseUser.displayName || 'PaySplitr User')
@@ -526,14 +543,25 @@ export default function App() {
     const photoUrl = (profile.photoUrl || firebaseUser.photoURL || '').slice(0, 65536);
     const upiId = (profile.upiId || '').trim().slice(0, 100);
     const defaultCurrency = profile.defaultCurrency || 'INR';
-    const sig = `${firebaseUser.uid}|${displayName}|${upiId}|${defaultCurrency}|${photoUrl.length}|${photoUrl.slice(0, 48)}`;
+    const desiredCardId = buildFriendCardDocId(displayName, firebaseUser.uid);
+    const sig = `${desiredCardId}|${firebaseUser.uid}|${displayName}|${upiId}|${defaultCurrency}|${photoUrl.length}|${photoUrl.slice(0, 48)}`;
     if (syncedFriendCardSigRef.current === sig) return;
     syncedFriendCardSigRef.current = sig;
 
     (async () => {
       try {
-        const cardRef = doc(db, 'friendCards', firebaseUser.uid);
-        const existingSnap = await getDoc(cardRef);
+        const cardRef = doc(db, 'friendCards', desiredCardId);
+        const [existingSnap, ownedSnap] = await Promise.all([
+          getDoc(cardRef),
+          getDocs(
+            query(
+              collection(db, 'friendCards'),
+              where('uid', '==', firebaseUser.uid),
+              limit(10)
+            )
+          ),
+        ]);
+
         if (!existingSnap.exists()) {
           await setDoc(cardRef, {
             uid: firebaseUser.uid,
@@ -561,6 +589,12 @@ export default function App() {
             });
           }
         }
+
+        // Clean up any legacy raw-UID or older displayName FriendCard documents for this user
+        const staleDocs = ownedSnap.docs.filter((d) => d.id !== desiredCardId);
+        for (const stale of staleDocs) {
+          await deleteDoc(doc(db, 'friendCards', stale.id)).catch(() => {});
+        }
       } catch {
         syncedFriendCardSigRef.current = '';
       }
@@ -570,15 +604,21 @@ export default function App() {
   // Resolve pending friend link opened via phone camera / shared text
   useEffect(() => {
     if (!firebaseUser || !pendingFriendUid) return;
-    if (pendingFriendUid === firebaseUser.uid) {
+    const myCardId = profile
+      ? buildFriendCardDocId(
+          profile.displayName || firebaseUser.displayName || 'PaySplitr User',
+          firebaseUser.uid
+        )
+      : '';
+    if (pendingFriendUid === firebaseUser.uid || (myCardId && pendingFriendUid === myCardId)) {
       clearPendingFriendState();
       return;
     }
-    const existingFriendLedger = groups.find(
+    const existingByUid = groups.find(
       (g) => g.kind === 'direct' && g.memberUids.includes(pendingFriendUid)
     );
-    if (existingFriendLedger) {
-      setActiveGroupId(existingFriendLedger.id);
+    if (existingByUid) {
+      setActiveGroupId(existingByUid.id);
       setActiveTab('overview');
       clearPendingFriendState();
       return;
@@ -588,11 +628,25 @@ export default function App() {
     getDoc(doc(db, 'friendCards', pendingFriendUid))
       .then((snap) => {
         if (!active) return;
-        if (snap.exists()) {
-          setPendingFriendCard(snap.data() as FriendCard);
-        } else {
+        if (!snap.exists()) {
           clearPendingFriendState();
+          return;
         }
+        const card = snap.data() as FriendCard;
+        if (card.uid === firebaseUser.uid) {
+          clearPendingFriendState();
+          return;
+        }
+        const existingFriendLedger = groups.find(
+          (g) => g.kind === 'direct' && g.memberUids.includes(card.uid)
+        );
+        if (existingFriendLedger) {
+          setActiveGroupId(existingFriendLedger.id);
+          setActiveTab('overview');
+          clearPendingFriendState();
+          return;
+        }
+        setPendingFriendCard(card);
       })
       .catch(() => {
         if (active) clearPendingFriendState();
@@ -600,7 +654,7 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, [firebaseUser, pendingFriendUid, groups, clearPendingFriendState]);
+  }, [firebaseUser, profile, pendingFriendUid, groups, clearPendingFriendState]);
 
   useEffect(() => {
     setAvatarFailed(false);
@@ -708,17 +762,26 @@ export default function App() {
       setAvatarFailed(false);
       setAuthReady(true);
       if (!user) {
+        lastAuthedUidRef.current = null;
         setProfile(null);
         setGroups([]);
         setActiveGroupId(null);
+        setActiveTab('profile');
         return;
       }
 
       if (!user.emailVerified) {
+        lastAuthedUidRef.current = null;
         setProfile(null);
         setGroups([]);
         setActiveGroupId(null);
+        setActiveTab('profile');
         return;
+      }
+
+      if (lastAuthedUidRef.current !== user.uid) {
+        lastAuthedUidRef.current = user.uid;
+        setActiveTab('profile');
       }
 
       try {
@@ -2487,13 +2550,18 @@ export default function App() {
   };
 
   const requestExpenseBiometricVerification = useCallback(
-    (title: string, amount: number, currency: CurrencyCode): Promise<boolean> =>
+    (
+      title: string,
+      amount: number,
+      currency: CurrencyCode,
+      mode: 'create' | 'delete' = 'create'
+    ): Promise<boolean> =>
       new Promise((resolve) => {
         if (expenseBioResolverRef.current) {
           expenseBioResolverRef.current(false);
         }
         expenseBioResolverRef.current = resolve;
-        setPendingExpenseBio({ title, amount, currency });
+        setPendingExpenseBio({ mode, title, amount, currency });
       }),
     []
   );
@@ -2763,19 +2831,35 @@ export default function App() {
     }
   };
 
-  const handleAddFriendByUid = async (rawFriendUid: string) => {
+  const handleAddFriendByUid = async (rawCardIdOrUid: string) => {
     if (!firebaseUser || !profile) return;
-    const friendUid = rawFriendUid.trim();
-    if (!friendUid) {
+    const targetCardId = rawCardIdOrUid.trim();
+    if (!targetCardId) {
       throw new Error('Invalid friend QR code.');
     }
-    if (friendUid === firebaseUser.uid) {
+    const myCardId = buildFriendCardDocId(
+      profile.displayName || firebaseUser.displayName || 'PaySplitr User',
+      firebaseUser.uid
+    );
+    if (targetCardId === firebaseUser.uid || targetCardId === myCardId) {
+      throw new Error("You can't add yourself as a friend.");
+    }
+
+    const friendCardSnap = await getDoc(doc(db, 'friendCards', targetCardId));
+    if (!friendCardSnap.exists()) {
+      throw new Error(
+        'Friend profile not found. Ask your friend to sign in to PaySplitr first so their QR code is active.'
+      );
+    }
+
+    const friendCard = friendCardSnap.data() as FriendCard;
+    if (friendCard.uid === firebaseUser.uid) {
       throw new Error("You can't add yourself as a friend.");
     }
 
     // If already connected in Friends, open their existing 1-to-1 ledger immediately
     const existingDirect = groups.find(
-      (g) => g.kind === 'direct' && g.memberUids.includes(friendUid)
+      (g) => g.kind === 'direct' && g.memberUids.includes(friendCard.uid)
     );
     if (existingDirect) {
       setActiveGroupId(existingDirect.id);
@@ -2785,14 +2869,6 @@ export default function App() {
       return;
     }
 
-    const friendCardSnap = await getDoc(doc(db, 'friendCards', friendUid));
-    if (!friendCardSnap.exists()) {
-      throw new Error(
-        'Friend profile not found. Ask your friend to sign in to PaySplitr first so their QR code is active.'
-      );
-    }
-
-    const friendCard = friendCardSnap.data() as FriendCard;
     const myDisplayName = (profile.displayName || firebaseUser.displayName || 'PaySplitr User')
       .trim()
       .slice(0, 80);
@@ -2897,10 +2973,37 @@ export default function App() {
     showToast(`Sent UPI reminder to ${recipientName} in Chat`);
   };
 
+  const NUDGE_COOLDOWN_MS = 12 * 60 * 60 * 1000;
+
+  useEffect(() => {
+    const syncClock = () => setNudgeClockMs(Date.now());
+    const timer = window.setInterval(syncClock, 60_000);
+    window.addEventListener('focus', syncClock);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', syncClock);
+    };
+  }, []);
+
+  const getNudgeRecipientKey = useCallback(
+    (debt: SimplifiedDebt): string => {
+      const senderUid = firebaseUser?.uid || 'anon';
+      const debtorMember = members.find((m) => m.id === debt.fromMemberId);
+      const targetKey = debtorMember?.uid
+        ? `uid:${debtorMember.uid}`
+        : `member:${activeGroup?.id || 'grp'}:${debt.fromMemberId}`;
+      return `${senderUid}:${targetKey}`;
+    },
+    [firebaseUser?.uid, members, activeGroup?.id]
+  );
+
   const handleNudgeDebtor = async (debt: SimplifiedDebt) => {
     if (!activeGroup) return;
     const key = `${activeGroup.id}:${debt.fromMemberId}:${debt.toMemberId}`;
-    if (nudgingDebtKey === key) return;
+    const recipientCooldownKey = getNudgeRecipientKey(debt);
+    const now = Date.now();
+    const lastNudgedAt = nudgeCooldowns[recipientCooldownKey] || 0;
+    if (nudgingDebtKey === key || now - lastNudgedAt < NUDGE_COOLDOWN_MS) return;
     setNudgingDebtKey(key);
     try {
       const amtDisplay = convertCurrency(
@@ -2913,7 +3016,23 @@ export default function App() {
       await handleSendMessage(
         `Friendly nudge for ${debt.fromName}: please settle ${formatted}${upiHint} when you get a chance.`
       );
-      setNudgedDebtKeys((prev) => ({ ...prev, [key]: true }));
+      const stampedAt = Date.now();
+      setNudgeClockMs(stampedAt);
+      setNudgeCooldowns((prev) => {
+        const next: Record<string, number> = {};
+        for (const [k, ts] of Object.entries(prev)) {
+          if (stampedAt - ts < NUDGE_COOLDOWN_MS) {
+            next[k] = ts;
+          }
+        }
+        next[recipientCooldownKey] = stampedAt;
+        try {
+          window.localStorage.setItem('paysplitr_nudge_cooldowns_v1', JSON.stringify(next));
+        } catch {
+          // Ignore storage quota errors
+        }
+        return next;
+      });
       showToast(`Nudged ${debt.fromName} for ${formatted}`);
     } finally {
       setNudgingDebtKey((prev) => (prev === key ? null : prev));
@@ -3518,13 +3637,28 @@ export default function App() {
     }
   };
 
-  const handleDeleteExpense = async (expenseId: string) => {
-    if (!activeGroup) return;
+  const handleConfirmDeleteExpense = async () => {
+    if (!activeGroup || !expensePendingDelete || deletingExpense) return;
+    const target = expensePendingDelete;
+    setDeletingExpense(true);
     try {
-      await deleteDoc(doc(db, 'groups', activeGroup.id, 'expenses', expenseId));
-      showToast('Expense removed');
+      const verified = await requestExpenseBiometricVerification(
+        target.title,
+        target.amount,
+        target.currency,
+        'delete'
+      );
+      if (!verified) {
+        return;
+      }
+
+      await deleteDoc(doc(db, 'groups', activeGroup.id, 'expenses', target.id));
+      setExpensePendingDelete(null);
+      showToast('Verified & deleted expense');
     } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, `groups/${activeGroup.id}/expenses/${expenseId}`);
+      handleFirestoreError(err, OperationType.DELETE, `groups/${activeGroup.id}/expenses/${target.id}`);
+    } finally {
+      setDeletingExpense(false);
     }
   };
 
@@ -3972,7 +4106,7 @@ export default function App() {
 
   const renderSidebarBody = (isMobileDrawer: boolean) => (
     <div className="flex flex-col h-full min-h-0">
-      {/* User Profile Card + Full-Screen Payment QR Button */}
+      {/* User Dashboard Card + Full-Screen Payment QR Button */}
       <div className="flex items-stretch gap-2 shrink-0">
         <button
           type="button"
@@ -3985,7 +4119,7 @@ export default function App() {
               ? 'bg-emerald-50 dark:bg-emerald-950/60 border-emerald-200 dark:border-emerald-900'
               : 'bg-slate-100/80 dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:border-emerald-700/40 dark:hover:border-emerald-400/40'
           }`}
-          title="View profile and overall analytics"
+          title="Open Dashboard"
         >
           {userPhoto && !avatarFailed ? (
             <img
@@ -4004,8 +4138,9 @@ export default function App() {
             <p className="text-sm font-semibold text-slate-900 dark:text-white truncate">
               {profile.displayName}
             </p>
-            <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-              {profile.email}
+            <p className="text-xs text-emerald-700 dark:text-emerald-400 font-medium truncate flex items-center gap-1">
+              <LayoutDashboard className="w-3 h-3 shrink-0" />
+              <span>Dashboard</span>
             </p>
           </div>
         </button>
@@ -4198,7 +4333,7 @@ export default function App() {
           href="#top"
           onClick={(e) => {
             e.preventDefault();
-            setActiveTab('overview');
+            setActiveTab('profile');
           }}
           aria-label="PaySplitr Home"
           className="inline-flex items-center shrink-0"
@@ -4244,57 +4379,59 @@ export default function App() {
         </div>
       </header>
 
-      {/* Mobile Compact Header (< 1024px, Always Visible) with Sidebar Toggle beside PaySplitr */}
-      <header className="lg:hidden shrink-0 z-30 h-14 px-3 sm:px-4 flex items-center justify-between gap-2 sm:gap-3 border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-950/95 backdrop-blur-md no-print">
-        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
-          <button
-            type="button"
-            data-tour="sidebar-menu"
-            onClick={() => setMobileSidebarOpen(true)}
-            className="min-h-[44px] min-w-[44px] -ml-1.5 sm:-ml-2 flex items-center justify-center rounded-xl text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
-            aria-label="Open sidebar menu"
-          >
-            <Menu className="w-5 h-5" />
-          </button>
-          <a
-            href="#top"
-            onClick={(e) => {
-              e.preventDefault();
-              setActiveTab('overview');
-            }}
-            aria-label="PaySplitr Home"
-            className="inline-flex items-center min-w-0 shrink"
-          >
-            <BrandLogo className="h-[18px] min-[360px]:h-[22px] sm:h-6 max-w-[122px] min-[360px]:max-w-full" />
-          </a>
-        </div>
-
-        <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
-          <button
-            type="button"
-            onClick={() => setShowAlertsDrawer(true)}
-            className="relative min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 cursor-pointer"
-            aria-label="Open notifications"
-          >
-            <Bell className="w-5 h-5" />
-            {unreadAlertCount > 0 && (
-              <span className="absolute top-2 right-2 w-2 h-2 rounded-full bg-red-600" />
-            )}
-          </button>
-          {isGroupWorkspacePage && activeGroup && (
+      {/* Mobile Compact Header (< 1024px, Always Visible) with Safe-Area Seamless Fill */}
+      <header className="lg:hidden shrink-0 z-30 pt-safe border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 no-print">
+        <div className="h-14 px-3 sm:px-4 flex items-center justify-between gap-2 sm:gap-3">
+          <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
             <button
               type="button"
-              data-tour="add-expense"
-              onClick={() => {
-                setEditingExpense(null);
-                setShowExpenseSheet(true);
-              }}
-              className="min-h-[38px] px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-400 dark:hover:bg-emerald-300 text-white dark:text-slate-950 text-xs font-semibold flex items-center gap-1 whitespace-nowrap cursor-pointer"
+              data-tour="sidebar-menu"
+              onClick={() => setMobileSidebarOpen(true)}
+              className="min-h-[44px] min-w-[44px] -ml-1.5 sm:-ml-2 flex items-center justify-center rounded-xl text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
+              aria-label="Open sidebar menu"
             >
-              <Plus className="w-4 h-4" />
-              <span>Expense</span>
+              <Menu className="w-5 h-5" />
             </button>
-          )}
+            <a
+              href="#top"
+              onClick={(e) => {
+                e.preventDefault();
+                setActiveTab('profile');
+              }}
+              aria-label="PaySplitr Home"
+              className="inline-flex items-center min-w-0 shrink"
+            >
+              <BrandLogo className="h-[18px] min-[360px]:h-[22px] sm:h-6 max-w-[122px] min-[360px]:max-w-full" />
+            </a>
+          </div>
+
+          <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setShowAlertsDrawer(true)}
+              className="relative min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 cursor-pointer"
+              aria-label="Open notifications"
+            >
+              <Bell className="w-5 h-5" />
+              {unreadAlertCount > 0 && (
+                <span className="absolute top-2 right-2 w-2 h-2 rounded-full bg-red-600" />
+              )}
+            </button>
+            {isGroupWorkspacePage && activeGroup && (
+              <button
+                type="button"
+                data-tour="add-expense"
+                onClick={() => {
+                  setEditingExpense(null);
+                  setShowExpenseSheet(true);
+                }}
+                className="min-h-[38px] px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-400 dark:hover:bg-emerald-300 text-white dark:text-slate-950 text-xs font-semibold flex items-center gap-1 whitespace-nowrap cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Expense</span>
+              </button>
+            )}
+          </div>
         </div>
       </header>
 
@@ -4322,21 +4459,23 @@ export default function App() {
               transition={{ duration: 0.26, ease: [0.16, 1, 0.3, 1] }}
               className="relative z-10 w-72 max-w-[85vw] h-full bg-white dark:bg-slate-950 border-r border-slate-200 dark:border-slate-800 flex flex-col shadow-2xl"
             >
-              {/* Exact h-14 topbar matching mobile page header with identical hamburger toggle */}
-              <div className="h-14 px-4 flex items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 shrink-0">
-                <div className="flex items-center gap-2 min-w-0">
-                  <button
-                    type="button"
-                    onClick={() => setMobileSidebarOpen(false)}
-                    className="min-h-[44px] min-w-[44px] -ml-2 flex items-center justify-center rounded-xl text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-                    aria-label="Close sidebar menu"
-                  >
-                    <Menu className="w-5 h-5" />
-                  </button>
-                  <BrandLogo className="h-[22px] max-w-full" />
+              {/* Exact pt-safe + h-14 topbar matching mobile page header with identical hamburger toggle */}
+              <div className="pt-safe bg-white dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 shrink-0">
+                <div className="h-14 px-3 sm:px-4 flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
+                    <button
+                      type="button"
+                      onClick={() => setMobileSidebarOpen(false)}
+                      className="min-h-[44px] min-w-[44px] -ml-1.5 sm:-ml-2 flex items-center justify-center rounded-xl text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                      aria-label="Close sidebar menu"
+                    >
+                      <Menu className="w-5 h-5" />
+                    </button>
+                    <BrandLogo className="h-[22px] max-w-full" />
+                  </div>
                 </div>
               </div>
-              <div className="flex-1 min-h-0 p-4">{renderSidebarBody(true)}</div>
+              <div className="flex-1 min-h-0 p-4 pb-[calc(1rem+env(safe-area-inset-bottom,0px))]">{renderSidebarBody(true)}</div>
             </motion.div>
           </div>
         )}
@@ -4354,13 +4493,13 @@ export default function App() {
         {/* Workspace Column: Persistent Group/Friends Name Bar + Scrollable Canvas */}
         <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden print:overflow-visible">
           {/* Persistent Group / Friends / Page Name Bar (pinned directly below PaySplitr top bar) */}
-          <div className="shrink-0 z-20 px-4 sm:px-6 lg:px-8 py-3 sm:py-3.5 bg-white/95 dark:bg-slate-950/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4 no-print">
+          <div className="shrink-0 z-20 px-4 sm:px-6 lg:px-8 py-3 sm:py-3.5 bg-white dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4 no-print">
             <div className="min-w-0">
               <div className="flex items-center gap-2">
                 {activeTab === 'settings' ? (
                   <Settings className="w-5 h-5 text-emerald-700 dark:text-emerald-400 shrink-0" />
                 ) : activeTab === 'profile' ? (
-                  <UserIcon className="w-5 h-5 text-emerald-700 dark:text-emerald-400 shrink-0" />
+                  <LayoutDashboard className="w-5 h-5 text-emerald-700 dark:text-emerald-400 shrink-0" />
                 ) : activeGroup?.archived ? (
                   <Archive className="w-5 h-5 text-slate-500 dark:text-slate-400 shrink-0" />
                 ) : activeGroup?.kind === 'direct' ? (
@@ -4374,7 +4513,7 @@ export default function App() {
                   {activeTab === 'settings'
                     ? 'Settings'
                     : activeTab === 'profile'
-                    ? 'Profile'
+                    ? 'Dashboard'
                     : activeGroup
                     ? activeGroupDisplayName
                     : 'Welcome to PaySplitr'}
@@ -4498,8 +4637,20 @@ export default function App() {
           {/* OVERVIEW TAB */}
           {activeGroup && activeTab === 'overview' && (
             <div className="space-y-6">
-              {/* Top KPI Strip */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              {/* Total Group Spend Hero Card with Dashboard-Matched Category Gradient */}
+              <GroupSpendHeroCard
+                expenses={decryptedExpenses}
+                settlementsCount={rawSettlements.length}
+                baseCurrency={activeGroup.baseCurrency}
+                displayCurrency={activeDisplayCurrency}
+                totalSpendDisplay={totalSpendDisplay}
+                showTravelAccountConversion={showTravelAccountConversion}
+                totalSpendAccount={totalSpendAccount}
+                accountCurrency={accountCurrency}
+              />
+
+              {/* Secondary KPI Row: Your Net Position & Group Budget Cap */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
                   <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
                     Your Net Position
@@ -4533,23 +4684,6 @@ export default function App() {
 
                 <div className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
                   <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                    Total Group Spend
-                  </p>
-                  <p className="font-mono text-2xl font-bold text-slate-900 dark:text-white mt-1.5">
-                    {formatMoney(totalSpendDisplay, activeDisplayCurrency)}
-                  </p>
-                  {showTravelAccountConversion && (
-                    <p className="font-mono text-xs text-slate-400/75 dark:text-slate-500/80 mt-0.5">
-                      ≈ {formatMoney(totalSpendAccount, accountCurrency)}
-                    </p>
-                  )}
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                    {decryptedExpenses.length} expenses · {rawSettlements.length} settlements
-                  </p>
-                </div>
-
-                <div className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
-                  <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
                     Group Budget Cap
                   </p>
                   <p className="font-mono text-2xl font-bold text-slate-900 dark:text-white mt-1.5">
@@ -4567,14 +4701,9 @@ export default function App() {
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
                 <section className="lg:col-span-7 p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-4">
                   <div className="flex items-center justify-between">
-                    <div>
-                      <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
-                        Simplified Trip Settlements
-                      </h2>
-                      <p className="text-xs text-slate-500 dark:text-slate-400">
-                        Minimum transfers calculated in real time across {members.length} members
-                      </p>
-                    </div>
+                    <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+                      Simplified Trip Settlements
+                    </h2>
                     <ArrowRightLeft className="w-4 h-4 text-slate-400" />
                   </div>
 
@@ -4597,8 +4726,10 @@ export default function App() {
                           currentUserMember && debt.toMemberId === currentUserMember.id
                         );
                         const debtKey = `${activeGroup.id}:${debt.fromMemberId}:${debt.toMemberId}`;
+                        const recipientCooldownKey = getNudgeRecipientKey(debt);
+                        const lastNudgedAt = nudgeCooldowns[recipientCooldownKey] || 0;
                         const isNudging = nudgingDebtKey === debtKey;
-                        const wasNudged = Boolean(nudgedDebtKeys[debtKey]);
+                        const wasNudged = nudgeClockMs - lastNudgedAt < NUDGE_COOLDOWN_MS;
 
                         return (
                           <div
@@ -4642,22 +4773,20 @@ export default function App() {
                             {!isUserDebtor && isUserCreditor && (
                               <button
                                 type="button"
-                                disabled={isNudging}
+                                disabled={isNudging || wasNudged}
                                 onClick={() => handleNudgeDebtor(debt)}
-                                className={`min-h-[40px] px-3.5 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer disabled:opacity-60 ${
+                                className={`min-h-[40px] px-4 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors ${
                                   wasNudged
-                                    ? 'bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-900 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-100/70 dark:hover:bg-emerald-950/70'
-                                    : 'border border-amber-300 dark:border-amber-800/80 bg-amber-50/80 dark:bg-amber-950/30 hover:bg-amber-100/80 dark:hover:bg-amber-950/60 text-amber-800 dark:text-amber-300'
+                                    ? 'border border-amber-500 dark:border-amber-400 bg-transparent text-amber-600 dark:text-amber-400 cursor-default'
+                                    : 'bg-amber-500 hover:bg-amber-600 dark:bg-amber-400 dark:hover:bg-amber-300 text-slate-950 cursor-pointer disabled:opacity-60'
                                 }`}
                               >
                                 {wasNudged ? (
-                                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                                  <Check className="w-3.5 h-3.5 shrink-0" />
                                 ) : (
                                   <BellRing className="w-3.5 h-3.5 shrink-0" />
                                 )}
-                                <span>
-                                  {isNudging ? 'Nudging...' : wasNudged ? 'Nudged' : 'Nudge'}
-                                </span>
+                                <span>{isNudging ? 'Nudging...' : 'Nudge'}</span>
                               </button>
                             )}
                           </div>
@@ -4669,14 +4798,9 @@ export default function App() {
 
                 {/* Group Companions & Debt Distribution */}
                 <section className="lg:col-span-5 p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-5">
-                  <div>
-                    <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
-                      Member Balance Distribution
-                    </h2>
-                    <p className="text-xs text-slate-500 dark:text-slate-400">
-                      Net surplus or deficit per participant
-                    </p>
-                  </div>
+                  <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+                    Member Balance Distribution
+                  </h2>
 
                   <DebtDistributionChart
                     balances={balances}
@@ -4807,18 +4931,13 @@ export default function App() {
 
               {/* Group-Specific Display Currency Switcher */}
               <section className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                <div className="flex items-start gap-3">
+                <div className="flex items-center gap-3">
                   <div className="w-10 h-10 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-900 flex items-center justify-center text-emerald-700 dark:text-emerald-400 shrink-0">
                     <Globe className="w-5 h-5" />
                   </div>
-                  <div>
-                    <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
-                      Display Currency for {activeGroupDisplayName}
-                    </h2>
-                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                      Ledger-specific currency override (base {activeGroup.baseCurrency}). Switching here only changes {activeGroupDisplayName} and does not affect other ledgers.
-                    </p>
-                  </div>
+                  <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
+                    Display Currency for {activeGroupDisplayName}
+                  </h2>
                 </div>
                 <div className="w-full sm:w-64 shrink-0">
                   <CustomSelect
@@ -4835,18 +4954,13 @@ export default function App() {
               {/* Creator Management (Moved below Trip/Group Currency Selection Box) */}
               {isGroupCreator && (
                 <section className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                  <div className="space-y-1 min-w-0">
-                    <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
-                      {activeGroup.kind === 'direct'
-                        ? '1-to-1 Ledger Management'
-                        : activeGroup.kind === 'trip'
-                        ? 'Trip Management'
-                        : 'Household Management'}
-                    </h2>
-                    <p className="text-xs text-slate-500 dark:text-slate-400">
-                      Creator controls: archive completed ledgers or permanently delete this ledger.
-                    </p>
-                  </div>
+                  <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-white min-w-0">
+                    {activeGroup.kind === 'direct'
+                      ? '1-to-1 Ledger Management'
+                      : activeGroup.kind === 'trip'
+                      ? 'Trip Management'
+                      : 'Household Management'}
+                  </h2>
                   <div className="flex items-center gap-2 shrink-0">
                     <button
                       type="button"
@@ -5027,7 +5141,7 @@ export default function App() {
                           </button>
                           <button
                             type="button"
-                            onClick={() => handleDeleteExpense(exp.id)}
+                            onClick={() => setExpensePendingDelete(exp)}
                             className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-slate-500 hover:bg-red-50 dark:hover:bg-red-950/40 hover:text-red-600 cursor-pointer"
                             aria-label="Delete expense"
                           >
@@ -5249,6 +5363,7 @@ export default function App() {
         {pendingExpenseBio && (
           <ExpenseBiometricPrompt
             open={!!pendingExpenseBio}
+            mode={pendingExpenseBio.mode}
             uid={firebaseUser.uid}
             email={profile.email}
             displayName={profile.displayName}
@@ -5265,6 +5380,7 @@ export default function App() {
             onOpenSettings={() => {
               setShowExpenseSheet(false);
               setEditingExpense(null);
+              setExpensePendingDelete(null);
               setActiveTab('settings');
             }}
           />
@@ -5299,6 +5415,10 @@ export default function App() {
             open={showInviteIndividualModal}
             onClose={() => setShowInviteIndividualModal(false)}
             currentUserUid={firebaseUser.uid}
+            currentUserFriendCardId={buildFriendCardDocId(
+              profile.displayName || firebaseUser.displayName || 'PaySplitr User',
+              firebaseUser.uid
+            )}
             currentUserName={profile.displayName}
             currentUserPhotoUrl={userPhoto || undefined}
             onAddFriendByUid={handleAddFriendByUid}
@@ -5643,6 +5763,76 @@ export default function App() {
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* Delete Expense Confirmation Modal */}
+      {expensePendingDelete && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4 no-print"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-expense-title"
+        >
+          <div className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl p-5 space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div className="space-y-1 min-w-0">
+                <h2
+                  id="delete-expense-title"
+                  className="font-display text-base font-bold text-slate-900 dark:text-white truncate"
+                >
+                  Delete &ldquo;{expensePendingDelete.title}&rdquo;?
+                </h2>
+                <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                  This permanently removes this expense and recalculates ledger balances. Biometric authentication is required to confirm deletion.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={deletingExpense}
+                onClick={() => setExpensePendingDelete(null)}
+                className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
+                aria-label="Cancel expense deletion"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-slate-800 dark:text-slate-200 truncate">
+                  {CATEGORY_LABELS[expensePendingDelete.category]}
+                </p>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                  Paid by {memberLookup.get(expensePendingDelete.paidByMemberId) || 'Member'} ·{' '}
+                  {expensePendingDelete.expenseDate}
+                </p>
+              </div>
+              <span className="font-mono text-base font-bold text-red-600 dark:text-red-400 shrink-0 tabular-nums">
+                {formatMoney(expensePendingDelete.amount, expensePendingDelete.currency)}
+              </span>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={deletingExpense}
+                onClick={() => setExpensePendingDelete(null)}
+                className="min-h-[40px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-medium cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deletingExpense}
+                onClick={handleConfirmDeleteExpense}
+                className="min-h-[40px] px-4 rounded-xl bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>{deletingExpense ? 'Verifying...' : 'Verify & Delete'}</span>
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

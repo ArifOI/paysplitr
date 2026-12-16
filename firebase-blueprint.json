@@ -682,9 +682,9 @@
       "schema": { "$ref": "#/entities/UserAlert" },
       "description": "Pending debt reminders and group budget alerts."
     },
-    "/friendCards/{userId}": {
+    "/friendCards/{cardId}": {
       "schema": { "$ref": "#/entities/FriendCard" },
-      "description": "Single-get PII-free friend discovery card for QR code friend connections (no list allowed)."
+      "description": "PII-free friend discovery card keyed by sanitized displayName + short UID suffix for QR code friend connections (exact get for QR lookup; owner-scoped list for self-migration/rename)."
     },
     "/phoneRegistry/{phoneHash}": {
       "schema": { "$ref": "#/entities/PhoneRegistryEntry" },

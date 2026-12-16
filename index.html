@@ -24,10 +24,10 @@
       name="twitter:description"
       content="Split trip, household, and 1-to-1 expenses across global currencies with live exchange rates, visual analytics, and direct UPI settlements."
     />
-    <meta name="theme-color" content="#059669" />
+    <meta name="theme-color" content="#ffffff" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="PaySplitr" />
     <link rel="apple-touch-icon" href="apple-touch-icon.png" />
     <link rel="icon" type="image/png" href="pwa-192x192.png" />
@@ -63,6 +63,11 @@
             document.documentElement.classList.add('dark');
           } else {
             document.documentElement.classList.remove('dark');
+          }
+          document.documentElement.style.colorScheme = isDark ? 'dark' : 'light';
+          var themeMeta = document.querySelector('meta[name="theme-color"]');
+          if (themeMeta) {
+            themeMeta.setAttribute('content', isDark ? '#020617' : '#ffffff');
           }
         } catch (e) {}
       })();

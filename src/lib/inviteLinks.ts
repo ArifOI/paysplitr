@@ -317,20 +317,31 @@ export function clearPendingInvite(): void {
 const FRIEND_UID_RE = /^[A-Za-z0-9_-]{6,128}$/;
 const PENDING_FRIEND_STORAGE_KEY = 'splitledger_pending_friend_uid_v1';
 
-export function buildFriendQrUrl(uid: string, origin?: string): string {
+export function buildFriendCardDocId(displayName: string, uid: string): string {
+  const cleanName =
+    (displayName || 'User')
+      .trim()
+      .replace(/[^a-zA-Z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 48) || 'User';
+  const shortUid = (uid || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 6);
+  return shortUid ? `${cleanName}_${shortUid}` : cleanName;
+}
+
+export function buildFriendQrUrl(cardIdOrUid: string, origin?: string): string {
   const appRoot = getAppRootUrl(origin);
   const params = new URLSearchParams();
-  params.set('addFriend', uid.trim());
+  params.set('addFriend', cardIdOrUid.trim());
   return `${appRoot}?${params.toString()}`;
 }
 
 export function buildFriendShareMessage(
   displayName: string,
-  uid: string,
+  cardIdOrUid: string,
   origin?: string
 ): string {
   const cleanName = displayName.trim() || 'Your friend';
-  const url = buildFriendQrUrl(uid, origin);
+  const url = buildFriendQrUrl(cardIdOrUid, origin);
   return `${cleanName} wants to add you on PaySplitr! Open the app here: ${url}`;
 }
 
